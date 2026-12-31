@@ -1,0 +1,17 @@
+.DS_Store
+._*
+.build/
+build/
+DerivedData/
+xcuserdata/
+*.app/
+*.xcodeproj/
+.superpowers/
+
+# Made by build.sh for your own Apple team.
+.team-id
+Shared/TeamID.swift
+Widget/Widget.entitlements
+
+# Private word list for scripts/privacy-check.sh.
+.privacy-words
