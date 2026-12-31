@@ -4,6 +4,7 @@ import OSLog
 private let log = Logger(subsystem: "local.backupmachinewidget", category: "helper")
 private let isRoot = geteuid() == 0
 private let launched = Date()
+private let installed = InstalledCopy.current()
 
 final class Helper: NSObject, HelperProtocol, NSXPCListenerDelegate {
     private let queue = DispatchQueue(label: "local.backupmachinewidget.helper")
@@ -62,6 +63,10 @@ final class Helper: NSObject, HelperProtocol, NSXPCListenerDelegate {
     /// launchd starts the helper on demand, so it has no reason to linger.
     func touch() {
         lastUse = Date()
+        if installed.isOutdated {   // let the reply go out first
+            queue.asyncAfter(deadline: .now() + 0.5) { exit(0) }
+            return
+        }
         queue.asyncAfter(deadline: .now() + 20) {
             if Date().timeIntervalSince(self.lastUse) >= 19.5 { exit(0) }
         }

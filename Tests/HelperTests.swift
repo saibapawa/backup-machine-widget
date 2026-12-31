@@ -69,6 +69,22 @@ private final class FakeHelper: NSObject, NSXPCListenerDelegate, HelperProtocol 
     func canWriteSchedule(reply: @escaping (Bool) -> Void) { reply(true) }
 }
 
+final class InstalledCopyTests: XCTestCase {
+    func testNoticesAnUpdateOrRemoval() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("old".utf8).write(to: file)
+        let copy = InstalledCopy(path: file.path)
+        XCTAssertFalse(copy.isOutdated)
+        try Data("new".utf8).write(to: file, options: .atomic)
+        XCTAssertTrue(copy.isOutdated)
+        let updated = InstalledCopy(path: file.path)
+        try FileManager.default.removeItem(at: file)
+        XCTAssertTrue(updated.isOutdated)
+        XCTAssertFalse(InstalledCopy.current().isOutdated)
+    }
+}
+
 final class ReaderTests: XCTestCase {
     func testAStuckToolIsStopped() {
         let start = Date()

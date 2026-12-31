@@ -9,7 +9,13 @@ import WidgetKit
     @Published var schedule: SMAppService.Status = .notRegistered
     @Published var access = HelperClient.Access.unavailable
     @Published var error: String?
+    @Published var syncs = SMAppService.mainApp.status == .enabled
+    @Published var syncError: String?
+    var windowOpen = false { didSet { if windowOpen { lookAgain() } } }
 
+    private var watcher: ChangeWatcher?
+    private var nap: Task<Void, Never>?
+    private var changed = false
     private let statusAgent = SMAppService.agent(plistName: "local.backupmachinewidget.status.plist")
     private let scheduleDaemon = SMAppService.daemon(plistName: "local.backupmachinewidget.schedule.plist")
 
@@ -28,17 +34,46 @@ import WidgetKit
                 self.error = "Couldn't start the status helper. Check Login Items in System Settings."
             }
         }
-        while !Task.isCancelled {
-            await refresh()
-            try? await Task.sleep(for: .seconds(15))
+        watcher = ChangeWatcher(file: URL(fileURLWithPath: "/Library/Preferences/com.apple.TimeMachine.plist")) { [weak self] in
+            self?.lookAgain()
         }
+        while !Task.isCancelled {
+            let justChanged = changed
+            changed = false
+            await refresh()
+            // A change that arrived during the refresh gets another look shortly.
+            let pause = changed ? 2 : state.pause(windowOpen: windowOpen, justChanged: justChanged)
+            let nap = Task { _ = try? await Task.sleep(for: .seconds(pause)) }
+            self.nap = nap
+            await nap.value
+            if changed { try? await Task.sleep(for: .seconds(windowOpen ? 1 : state.settle)) }
+        }
+    }
+
+    private func lookAgain() {
+        changed = true
+        nap?.cancel()
+    }
+
+    /// A login item, so the widget keeps up without the window open.
+    func setSync(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            syncError = nil
+        } catch {
+            syncError = "Couldn't change the login item. Check Login Items in System Settings."
+        }
+        syncs = SMAppService.mainApp.status == .enabled
     }
 
     func refresh() async {
         schedule = scheduleDaemon.status
         let wasAble = canSet, old = state
-        access = schedule == .enabled ? await HelperClient.scheduleAccess() : .unavailable
+        // Only the window shows this, so don't start the root helper just to keep the widget in sync.
+        if windowOpen { access = schedule == .enabled ? await HelperClient.scheduleAccess() : .unavailable }
         let new = await HelperClient.state()
+        // In the background, a helper that didn't answer in time isn't news.
+        if !windowOpen, new == .needsSetup, old != .needsSetup { return }
         if requested == nil { state = new }
         if canSet != wasAble || state.reloadKey != old.reloadKey { WidgetCenter.shared.reloadAllTimelines() }
     }
@@ -65,14 +100,6 @@ import WidgetKit
             if requested == frequency { requested = nil; state = new }
             WidgetCenter.shared.reloadAllTimelines()
         }
-    }
-}
-
-private extension CardState {
-    /// Ignores byte counts and progress, which change constantly during a backup.
-    var reloadKey: String {
-        guard case .ready(let b) = self else { return "\(self)" }
-        return "\(b.driveName) \(b.health) \(b.isBackingUp) \(b.frequency?.rawValue ?? "") \(b.lastBackup?.description ?? "")"
     }
 }
 
@@ -134,6 +161,12 @@ struct ContentView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Keep the widget in sync", isOn: Binding(get: { model.syncs }, set: { model.setSync($0) }))
+                Text(model.syncError ?? "Runs quietly from login, so the widget updates soon after you connect a drive or a backup starts or ends.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text("To add the widget, right-click the desktop, choose Edit Widgets, and search for Backup Machine.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -153,8 +186,11 @@ func openTimeMachineSettings() {
     private var openedForSettings = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if openedForSettings { return NSApp.terminate(nil) }
-        showWindow()
+        if openedForSettings && !model.syncs { return NSApp.terminate(nil) }
+        Task { await model.start() }
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let atLogin = event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        if !atLogin && !openedForSettings { showWindow() }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -168,11 +204,14 @@ func openTimeMachineSettings() {
         return false
     }
 
-    func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
+    /// Stay alive only if the user asked for background syncing.
+    func windowWillClose(_ notification: Notification) {
+        model.windowOpen = false
+        if !model.syncs { NSApp.terminate(nil) }
+    }
 
     private func showWindow() {
         if window == nil {
-            Task { await model.start() }
             let new = NSWindow(contentViewController: NSHostingController(rootView: ContentView(model: model)))
             new.title = "Backup Machine Widget"
             new.styleMask = [.titled, .closable]
@@ -181,6 +220,7 @@ func openTimeMachineSettings() {
             new.center()
             window = new
         }
+        model.windowOpen = true
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
     }

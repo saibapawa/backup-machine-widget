@@ -52,9 +52,12 @@ drive and just can't change the schedule.
 To change the schedule from the widget, click **Allow Frequency Changes** in the app, then turn on Backup
 Machine Widget under **Login Items & Extensions** and under **Privacy & Security > Full Disk Access**.
 
+The widget refreshes about every 15 minutes. To update it soon after you connect a drive, or a backup starts or
+ends, turn on **Keep the widget in sync** in the app. It then runs quietly from login, and needs no extra permissions.
+
 ## Remove it
 
-1. Choose the schedule you want to keep.
+1. Choose the schedule you want to keep, and turn off **Keep the widget in sync**.
 2. Turn off Backup Machine Widget under Login Items & Extensions, and remove it from Full Disk Access.
 3. Remove the widget from the desktop, then move the app to the Trash.
 

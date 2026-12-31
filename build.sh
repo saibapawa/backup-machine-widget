@@ -51,7 +51,9 @@ echo "Signature checks passed"
 
 if [ "$MODE" = install ]; then
   osascript -e 'if application id "local.backupmachinewidget" is running then tell application id "local.backupmachinewidget" to quit' 2>/dev/null
-  sleep 1
+  # Old copies would keep answering, and the new app won't trust them. The root one quits by itself when idle.
+  pkill -U "$(id -u)" -x 'BackupMachineHelper|BackupMachineWidgetExtension'
+  for _ in $(seq 30); do pgrep -x BackupMachineHelper >/dev/null || break; sleep 1; done
   rm -rf "/Applications/$APP"
   ditto "$BUILT" "/Applications/$APP" && open "/Applications/$APP"
 else
